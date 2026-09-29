@@ -34,3 +34,6 @@ branding
 /cache/
 
 .metadata/
+
+# Local Stream build artifacts
+/bin/
