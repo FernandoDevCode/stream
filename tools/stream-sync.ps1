@@ -1,7 +1,7 @@
+param([switch]$ForceBuild)
+
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
-
-param([switch]$ForceBuild)
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $LogFile = Join-Path $RepoRoot "stream-sync.log"
