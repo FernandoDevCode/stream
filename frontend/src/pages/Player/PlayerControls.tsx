@@ -511,7 +511,7 @@ const PlayerControls = ({
 
     const clampedCurrentTime = duration > 0 ? Math.min(currentTime, duration) : currentTime;
 
-    const title =    const title =
+    const title =
         item.Type === 'Episode'
             ? `${item.SeriesName} - S${item.ParentIndexNumber}E${item.IndexNumber} - ${item.Name}`
             : item.Name;
@@ -621,7 +621,6 @@ const PlayerControls = ({
                 )}
             </div>
             <div
-                className={`absolute top-18<div
                 className={`absolute top-18 left-8 z-30 p-4 bg-black/70 text-white text-sm rounded-md max-w-sm ${showStats && stats ? '' : 'hidden'}`}
                 style={{
                     pointerEvents: showStats && stats ? 'auto' : 'none',
