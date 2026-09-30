@@ -436,6 +436,7 @@ const PlayerPage = () => {
                 nextItem={adjacentItems?.nextItem}
                 srcUrl={streamResult.url}
                 playMethod={playbackInfo.playMethod}
+                mediaSourceId={playbackInfo.mediaSource.Id || undefined}
                 containerRef={containerRef}
             />
         </div>
