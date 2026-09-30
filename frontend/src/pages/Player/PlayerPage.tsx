@@ -435,6 +435,7 @@ const PlayerPage = () => {
                 previousItem={adjacentItems?.previousItem}
                 nextItem={adjacentItems?.nextItem}
                 srcUrl={streamResult.url}
+                playMethod={playbackInfo.playMethod}
                 containerRef={containerRef}
             />
         </div>
