@@ -76,6 +76,7 @@ export default function PlayerTimeline({
     currentTime,
     duration,
     bufferedTime,
+    mediaSourceId,
     onSeek,
 }: PlayerTimelineProps) {
     const progressRef = useRef<HTMLDivElement>(null);
