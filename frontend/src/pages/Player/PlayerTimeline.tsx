@@ -221,6 +221,7 @@ export default function PlayerTimeline({
                         >
                             <div
                                 style={{
+                                    position: 'relative',
                                     width: preview.width,
                                     height: preview.height,
                                     transform: `scale(${previewScale})`,
