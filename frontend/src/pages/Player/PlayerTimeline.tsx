@@ -31,6 +31,8 @@ function getPrimaryTrickplayInfo(
     if (!sourceEntry) return null;
 
     const [mediaSourceId, widths] = sourceEntry;
+    if (!widths) return null;
+
     const widthEntries = Object.entries(widths)
         .map(([widthKey, info]) => ({
             width: Number(widthKey) || info.Width || 0,
