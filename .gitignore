@@ -37,3 +37,5 @@ branding
 
 # Local Stream build artifacts
 /bin/
+/.stream-built-commit
+/.stream-runtime-state.json
