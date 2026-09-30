@@ -649,7 +649,7 @@ const PlayerControls = ({
                             <p>
                                 <span>Play method</span>{' '}
                                 <span className="text-muted-foreground">
-                                    {stats.playbackInfo.transcoding ? 'Transcoded' : 'Direct'}
+                                    {playMethod}
                                 </span>
                             </p>
                             <p>
