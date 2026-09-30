@@ -403,7 +403,7 @@ const PlayerPage = () => {
         );
     }
 
-    if (!item || !streamResult) {
+    if (!item || !streamResult || !playbackInfo) {
         return <p>Item not found</p>;
     }
 
