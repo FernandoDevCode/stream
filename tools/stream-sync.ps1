@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $LogFile = Join-Path $RepoRoot "stream-sync.log"
+$BuildStampFile = Join-Path $RepoRoot ".stream-built-commit"
 $FrontendPort = 4173
 $BackendPort = 4321
 
@@ -81,10 +82,20 @@ try {
 
     $frontendReady = Test-Path (Join-Path $RepoRoot "frontend\dist\index.html")
     $backendReady = Test-Path (Join-Path $RepoRoot "bin\pelagica-backend.exe")
-    $needsBuild = $ForceBuild -or $changed -or -not $frontendReady -or -not $backendReady
+    $builtCommit = ""
+    if (Test-Path $BuildStampFile) {
+        $builtCommit = ([string](Get-Content $BuildStampFile -Raw)).Trim()
+    }
+
+    $needsBuild =
+        $ForceBuild -or
+        $changed -or
+        -not $frontendReady -or
+        -not $backendReady -or
+        $builtCommit -ne $remote
 
     if (-not $needsBuild) {
-        Log "Already current at $local"
+        Log "Already current and built at $local"
         exit 0
     }
 
@@ -99,6 +110,7 @@ try {
     try {
         Build-Stream
         $head = ([string](& git -C $RepoRoot rev-parse HEAD)).Trim()
+        Set-Content -Path $BuildStampFile -Value $head -Encoding ASCII
         Log "Stream ready at $head"
     } catch {
         if ($changed) {
@@ -106,6 +118,7 @@ try {
             & git -C $RepoRoot reset --hard $oldCommit | Out-Null
             try {
                 Build-Stream
+                Set-Content -Path $BuildStampFile -Value $oldCommit -Encoding ASCII
                 Log "Previous version restored successfully"
             } catch {
                 Log "Rollback build also failed: $($_.Exception.Message)"
