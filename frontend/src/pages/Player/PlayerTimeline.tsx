@@ -126,8 +126,8 @@ export default function PlayerTimeline({
         if (!isScrubbing) return;
 
         const target = timeFromPointer(event.clientX);
-        setScrubTime(target);
         setIsScrubbing(false);
+        setScrubTime(null);
         onSeek(target);
 
         try {
