@@ -7,6 +7,7 @@ interface PlayerTimelineProps {
     currentTime: number;
     duration: number;
     bufferedTime: number;
+    mediaSourceId?: string;
     onSeek: (time: number) => void;
 }
 
@@ -16,23 +17,38 @@ interface PrimaryTrickplay {
     width: number;
 }
 
-function getPrimaryTrickplayInfo(trickplay?: BaseItemDto['Trickplay']): PrimaryTrickplay | null {
+function getPrimaryTrickplayInfo(
+    trickplay?: BaseItemDto['Trickplay'],
+    preferredMediaSourceId?: string
+): PrimaryTrickplay | null {
     if (!trickplay) return null;
 
-    const sourceEntry = Object.entries(trickplay)[0];
+    const sourceEntries = Object.entries(trickplay);
+    const sourceEntry =
+        sourceEntries.find(([mediaSourceId]) => mediaSourceId === preferredMediaSourceId) ??
+        sourceEntries[0];
+
     if (!sourceEntry) return null;
 
     const [mediaSourceId, widths] = sourceEntry;
-    const widthEntry = Object.entries(widths)[0];
-    if (!widthEntry) return null;
+    const widthEntries = Object.entries(widths)
+        .map(([widthKey, info]) => ({
+            width: Number(widthKey) || info.Width || 0,
+            info,
+        }))
+        .filter((entry) => entry.width > 0)
+        .sort((a, b) => a.width - b.width);
 
-    const [widthKey, info] = widthEntry;
-    const width = Number(widthKey) || info.Width || 320;
+    const selected =
+        widthEntries.find((entry) => entry.width >= 240) ??
+        widthEntries[widthEntries.length - 1];
+
+    if (!selected) return null;
 
     return {
-        info,
+        info: selected.info,
         mediaSourceId,
-        width,
+        width: selected.width,
     };
 }
 
@@ -68,7 +84,10 @@ export default function PlayerTimeline({
     const [scrubTime, setScrubTime] = useState<number | null>(null);
     const [isScrubbing, setIsScrubbing] = useState(false);
 
-    const trickplay = useMemo(() => getPrimaryTrickplayInfo(item.Trickplay), [item.Trickplay]);
+    const trickplay = useMemo(
+        () => getPrimaryTrickplayInfo(item.Trickplay, mediaSourceId),
+        [item.Trickplay, mediaSourceId]
+    );
 
     useEffect(() => {
         if (!trickplay || !item.Id) return;
