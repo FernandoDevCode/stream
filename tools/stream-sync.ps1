@@ -87,12 +87,13 @@ try {
         $builtCommit = ([string](Get-Content $BuildStampFile -Raw)).Trim()
     }
 
-    $needsBuild =
+    $needsBuild = (
         $ForceBuild -or
         $changed -or
         -not $frontendReady -or
         -not $backendReady -or
         $builtCommit -ne $remote
+    )
 
     if (-not $needsBuild) {
         Log "Already current and built at $local"
