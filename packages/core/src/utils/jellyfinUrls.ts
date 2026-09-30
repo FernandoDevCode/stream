@@ -393,7 +393,12 @@ export function getAttachmentUrl(deliveryUrl: string) {
     }
 }
 
-export function getTrickplayImageUrl(itemId: string, width: number, imageIndex: number) {
+export function getTrickplayImageUrl(
+    itemId: string,
+    width: number,
+    imageIndex: number,
+    mediaSourceId?: string
+) {
     try {
         const creds = resolveCredentials();
         if (!creds) return '';
@@ -408,7 +413,7 @@ export function getTrickplayImageUrl(itemId: string, width: number, imageIndex: 
             `${imageIndex}.jpg`
         );
         url.searchParams.append('ApiKey', creds.token);
-        url.searchParams.append('MediaSourceId', itemId);
+        url.searchParams.append('MediaSourceId', mediaSourceId || itemId);
 
         return url.toString();
     } catch {
