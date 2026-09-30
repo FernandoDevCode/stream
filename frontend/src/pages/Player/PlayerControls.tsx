@@ -14,6 +14,7 @@ import {
     Info,
     Minimize,
     SkipBack,
+    Settings2,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Link, useNavigate, useSearchParams } from 'react-router';
@@ -21,11 +22,11 @@ import type {
     BaseItemDto,
     MediaSegmentDto,
     MediaSegmentType,
-    TrickplayInfoDto,
 } from '@jellyfin/sdk/lib/generated-client/models';
 import { Slider } from '../../components/ui/slider';
 import {
     DropdownMenu,
+    DropdownMenuCheckboxItem,
     DropdownMenuContent,
     DropdownMenuLabel,
     DropdownMenuRadioGroup,
@@ -33,13 +34,12 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { formatPlayTime, ticksToReadableTime, ticksToSeconds } from '@pelagica/core';
+import { formatPlayTime, ticksToSeconds } from '@pelagica/core';
 import { buildPlayerUrl } from '@/utils/playerUrl';
 import { isDesktopApp } from '@/utils/desktopApp';
 import { useTranslation } from 'react-i18next';
 import { usePlayerKeyboardControls } from '@/hooks/usePlayerKeyboardControls';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { getLogoUrl, getPrimaryImageUrl, getTrickplayImageUrl } from '@pelagica/core';
+import { getLogoUrl } from '@pelagica/core';
 import { useReportPlaybackProgress } from '@pelagica/core';
 import { getRuntimePlaybackStats, type RuntimePlaybackStats } from '@/utils/playbackStats';
 import { useSession } from '@pelagica/core';
@@ -49,50 +49,12 @@ import {
     setLastSubtitleLanguage,
 } from '@/utils/localstorageLastlanguage';
 import { useConfig } from '@pelagica/core';
-
-function getPrimaryTrickplayInfo(trickplay?: BaseItemDto['Trickplay']) {
-    if (!trickplay) return null;
-
-    const entries = Object.values(trickplay);
-    const first = entries[0];
-    if (!first) return null;
-    const subEntries = Object.values(first);
-    return subEntries[0] || null;
-}
-
-function getTrickplayTile(time: number, trickplay: TrickplayInfoDto) {
-    const interval = trickplay.Interval ?? 1;
-    const tileWidth = trickplay.TileWidth ?? 1;
-    const tileHeight = trickplay.TileHeight ?? 1;
-
-    const timeMs = time * 1000;
-    const thumbnailIndex = Math.floor(timeMs / interval);
-    const tilesPerImage = tileWidth * tileHeight;
-
-    const imageIndex = Math.floor(thumbnailIndex / tilesPerImage);
-    const tileIndex = thumbnailIndex % tilesPerImage;
-
-    const x = tileIndex % tileWidth;
-    const y = Math.floor(tileIndex / tileWidth);
-
-    // console.log({
-    //     time,
-    //     interval: trickplay.Interval,
-    //     thumbnailIndex,
-    //     tilesPerImage,
-    //     imageIndex,
-    //     totalImages: Math.ceil((trickplay.ThumbnailCount ?? 0) / tilesPerImage),
-    // });
-
-    return {
-        thumbnailIndex,
-        imageIndex,
-        x,
-        y,
-        width: trickplay.Width,
-        height: trickplay.Height,
-    };
-}
+import PlayerTimeline from '@/pages/Player/PlayerTimeline';
+import {
+    getSeriesPlayerAutomationPreferences,
+    setSeriesPlayerAutomationPreferences,
+    type SeriesPlayerAutomationPreferences,
+} from '@/utils/playerAutomationPreferences';
 
 interface PlayerControlsProps {
     item: BaseItemDto;
@@ -107,6 +69,7 @@ interface PlayerControlsProps {
     previousItem?: BaseItemDto | null;
     nextItem?: BaseItemDto | null;
     srcUrl: string;
+    playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode';
     containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -123,6 +86,7 @@ const PlayerControls = ({
     previousItem,
     nextItem,
     srcUrl,
+    playMethod,
     containerRef,
 }: PlayerControlsProps) => {
     const { t } = useTranslation('player');
@@ -136,17 +100,23 @@ const PlayerControls = ({
         return saved ? parseFloat(saved) : 1;
     });
     const [isMuted, setIsMuted] = useState(false);
-    const [hoverTime, setHoverTime] = useState<number | null>(null);
-    const [hoverPosition, setHoverPosition] = useState<number>(0);
     const [showControls, setShowControls] = useState(true);
     const [isPiP, setIsPiP] = useState(false);
-    const progressRef = useRef<HTMLDivElement>(null);
     const hideTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const seriesId = item.Type === 'Episode' ? item.SeriesId : undefined;
+    const [automationPreferences, setAutomationPreferences] =
+        useState<SeriesPlayerAutomationPreferences>(() =>
+            getSeriesPlayerAutomationPreferences(seriesId)
+        );
+    const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
+    const [suppressAutoNextForItem, setSuppressAutoNextForItem] = useState(false);
+    const [hasEnded, setHasEnded] = useState(false);
+    const introAutoSkippedRef = useRef<string | null>(null);
+    const outroAutoTriggeredRef = useRef<string | null>(null);
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const backUrl = searchParams.get('backUrl');
     const { reportProgress } = useReportPlaybackProgress();
-    const [dismissedNextItemPrompt, setDismissedNextItemPrompt] = useState(false);
     const [stats, setStats] = useState<RuntimePlaybackStats | null>(null);
     const [showStats, setShowStats] = useState(false);
     const [container, setContainer] = useState<HTMLElement | null>(null);
@@ -165,6 +135,40 @@ const PlayerControls = ({
     useEffect(() => {
         setContainer(containerRef.current);
     }, [containerRef]);
+
+    useEffect(() => {
+        setAutomationPreferences(getSeriesPlayerAutomationPreferences(seriesId));
+        setAutoNextCountdown(null);
+        setSuppressAutoNextForItem(false);
+        setHasEnded(false);
+        introAutoSkippedRef.current = null;
+        outroAutoTriggeredRef.current = null;
+    }, [item.Id, seriesId]);
+
+    const updateAutomationPreference = (
+        key: keyof SeriesPlayerAutomationPreferences,
+        value: boolean
+    ) => {
+        const next = {
+            ...automationPreferences,
+            [key]: value,
+        };
+
+        setAutomationPreferences(next);
+        setSeriesPlayerAutomationPreferences(seriesId, next);
+
+        if (key === 'autoNextOnOutro') {
+            setAutoNextCountdown(null);
+            if (value) {
+                setSuppressAutoNextForItem(false);
+                outroAutoTriggeredRef.current = null;
+            }
+        }
+
+        if (key === 'autoSkipIntro' && value) {
+            introAutoSkippedRef.current = null;
+        }
+    };
 
     useEffect(() => {
         if (!player) return;
@@ -208,6 +212,40 @@ const PlayerControls = ({
         [item.RunTimeTicks, reportProgress]
     );
 
+    const goToNextItem = useCallback(() => {
+        if (!nextItem) return;
+
+        player?.pause();
+        markItemAsCompleted(item.Id);
+        navigate(buildPlayerUrl(nextItem.Id!, backUrl ?? undefined));
+    }, [nextItem, player, markItemAsCompleted, item.Id, navigate, backUrl]);
+
+    const seekTo = useCallback(
+        (targetTime: number) => {
+            if (!player || duration <= 0) return;
+
+            const clamped = Math.max(0, Math.min(duration, targetTime));
+            setCurrentTime(clamped);
+            setWallClockNow(Date.now());
+
+            const videoEl = player.el()?.querySelector('video') as
+                | (HTMLVideoElement & { fastSeek?: (time: number) => void })
+                | null;
+
+            if (
+                playMethod !== 'Transcode' &&
+                videoEl &&
+                typeof videoEl.fastSeek === 'function'
+            ) {
+                videoEl.fastSeek(clamped);
+                return;
+            }
+
+            player.currentTime(clamped);
+        },
+        [player, duration, playMethod]
+    );
+
     useEffect(() => {
         return () => {
             if (hideTimeoutRef.current) {
@@ -242,9 +280,16 @@ const PlayerControls = ({
         };
 
         const handleEnded = () => {
+            setHasEnded(true);
+            setAutoNextCountdown(null);
+
             if (!nextItem) return;
-            markItemAsCompleted(item.Id);
-            navigate(buildPlayerUrl(nextItem.Id!, backUrl ?? undefined));
+
+            if (automationPreferences.autoNextOnOutro && !suppressAutoNextForItem) {
+                goToNextItem();
+            } else {
+                resetHideTimeout();
+            }
         };
 
         // PiP event listeners
@@ -284,11 +329,9 @@ const PlayerControls = ({
         player,
         volume,
         nextItem,
-        dismissedNextItemPrompt,
-        item.Id,
-        navigate,
-        markItemAsCompleted,
-        backUrl,
+        automationPreferences.autoNextOnOutro,
+        suppressAutoNextForItem,
+        goToNextItem,
     ]);
 
     const togglePlay = useCallback(() => {
@@ -299,27 +342,6 @@ const PlayerControls = ({
             player.pause();
         }
     }, [player]);
-
-    const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
-        if (!player || !progressRef.current) return;
-        const rect = progressRef.current.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const percentage = x / rect.width;
-        player.currentTime(percentage * duration);
-    };
-
-    const handleProgressHover = (e: React.MouseEvent<HTMLDivElement>) => {
-        if (!progressRef.current || !duration) return;
-        const rect = progressRef.current.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const percentage = Math.max(0, Math.min(1, x / rect.width));
-        setHoverTime(percentage * duration);
-        setHoverPosition(x);
-    };
-
-    const handleProgressLeave = () => {
-        setHoverTime(null);
-    };
 
     const togglePiP = useCallback(async () => {
         if (!player) return;
@@ -372,31 +394,31 @@ const PlayerControls = ({
         }
     };
 
-    const getMediaSegment = (type: MediaSegmentType) => {
-        if (!mediaSegments || mediaSegments.length === 0) return null;
-        return mediaSegments.find((segment) => segment.Type === type) || null;
-    };
+    const getMediaSegment = useCallback(
+        (type: MediaSegmentType) => {
+            if (!mediaSegments || mediaSegments.length === 0) return null;
+            return mediaSegments.find((segment) => segment.Type === type) || null;
+        },
+        [mediaSegments]
+    );
 
-    const handleSkipSegment = (type: MediaSegmentType) => {
-        if (!player) return;
-        const segment = getMediaSegment(type);
-        if (segment?.EndTicks) {
-            const endSeconds = ticksToSeconds(segment.EndTicks);
-            player.currentTime(endSeconds);
-        }
-    };
+    const handleSkipSegment = useCallback(
+        (type: MediaSegmentType) => {
+            const segment = getMediaSegment(type);
+            if (segment?.EndTicks) {
+                seekTo(ticksToSeconds(segment.EndTicks));
+            }
+        },
+        [getMediaSegment, seekTo]
+    );
 
     const handleSeekBackward = useCallback(() => {
-        if (!player) return;
-        const newTime = Math.max(0, (player.currentTime() || 0) - 10);
-        player.currentTime(newTime);
-    }, [player]);
+        seekTo((player?.currentTime() || 0) - 10);
+    }, [player, seekTo]);
 
     const handleSeekForward = useCallback(() => {
-        if (!player) return;
-        const newTime = Math.min(duration, (player.currentTime() || 0) + 10);
-        player.currentTime(newTime);
-    }, [player, duration]);
+        seekTo((player?.currentTime() || 0) + 10);
+    }, [player, seekTo]);
 
     usePlayerKeyboardControls({
         togglePlay,
@@ -408,29 +430,88 @@ const PlayerControls = ({
     });
 
     const introSegment = getMediaSegment('Intro');
-    const showSkipIntroButton =
-        introSegment &&
+    const introActive =
+        !!introSegment &&
         introSegment.StartTicks != null &&
         introSegment.EndTicks != null &&
-        currentTime > ticksToSeconds(introSegment.StartTicks) &&
+        currentTime >= ticksToSeconds(introSegment.StartTicks) &&
         currentTime < ticksToSeconds(introSegment.EndTicks);
 
-    const outtroSegment = getMediaSegment('Outro');
-    const showSkipOutroButton =
-        outtroSegment &&
-        outtroSegment.StartTicks != null &&
-        outtroSegment.EndTicks != null &&
-        currentTime > ticksToSeconds(outtroSegment.StartTicks) &&
-        currentTime < ticksToSeconds(outtroSegment.EndTicks);
+    const outroSegment = getMediaSegment('Outro');
+    const outroActive =
+        !!outroSegment &&
+        outroSegment.StartTicks != null &&
+        outroSegment.EndTicks != null &&
+        currentTime >= ticksToSeconds(outroSegment.StartTicks) &&
+        currentTime < ticksToSeconds(outroSegment.EndTicks);
+
+    const showSkipIntroButton = introActive && !automationPreferences.autoSkipIntro;
+    const showManualNextButton =
+        !!nextItem &&
+        (outroActive || hasEnded) &&
+        (!automationPreferences.autoNextOnOutro || suppressAutoNextForItem);
+
+    useEffect(() => {
+        if (
+            !item.Id ||
+            !introActive ||
+            !automationPreferences.autoSkipIntro ||
+            introAutoSkippedRef.current === item.Id
+        ) {
+            return;
+        }
+
+        introAutoSkippedRef.current = item.Id;
+        handleSkipSegment('Intro');
+    }, [
+        item.Id,
+        introActive,
+        automationPreferences.autoSkipIntro,
+        handleSkipSegment,
+    ]);
+
+    useEffect(() => {
+        if (
+            !item.Id ||
+            !nextItem ||
+            !outroActive ||
+            !automationPreferences.autoNextOnOutro ||
+            suppressAutoNextForItem ||
+            outroAutoTriggeredRef.current === item.Id
+        ) {
+            return;
+        }
+
+        outroAutoTriggeredRef.current = item.Id;
+        setAutoNextCountdown(3);
+        resetHideTimeout();
+    }, [
+        item.Id,
+        nextItem,
+        outroActive,
+        automationPreferences.autoNextOnOutro,
+        suppressAutoNextForItem,
+    ]);
+
+    useEffect(() => {
+        if (autoNextCountdown === null) return;
+
+        if (autoNextCountdown <= 0) {
+            setAutoNextCountdown(null);
+            goToNextItem();
+            return;
+        }
+
+        const timeout = window.setTimeout(() => {
+            setAutoNextCountdown((value) => (value === null ? null : value - 1));
+        }, 1000);
+
+        return () => window.clearTimeout(timeout);
+    }, [autoNextCountdown, goToNextItem]);
 
     const clampedCurrentTime = duration > 0 ? Math.min(currentTime, duration) : currentTime;
-    const progressPercentage = Math.min(
-        100,
-        duration > 0 ? (clampedCurrentTime / duration) * 100 : 0
-    );
-    const bufferedPercentage = Math.min(100, duration > 0 ? (bufferedTime / duration) * 100 : 0);
 
-    const title =
+    const title =    const title =
         item.Type === 'Episode'
             ? `${item.SeriesName} - S${item.ParentIndexNumber}E${item.IndexNumber} - ${item.Name}`
             : item.Name;
@@ -454,13 +535,6 @@ const PlayerControls = ({
                   minute: '2-digit',
               })
             : null;
-    const showNextItemPrompt =
-        nextItem &&
-        duration > 0 &&
-        !dismissedNextItemPrompt &&
-        (timeRemaining <= 30 || // 30 sec remaining
-            (duration > 0 && currentTime / duration >= 0.95)); // or 95% complete
-
     return (
         <>
             <div
@@ -490,90 +564,64 @@ const PlayerControls = ({
                 onMouseMove={handleMouseMove}
                 onMouseLeave={handleMouseLeave}
             />
-            <div className="absolute bottom-28 right-8 z-30 flex gap-2">
-                {showSkipIntroButton && !showNextItemPrompt && (
+            <div className="absolute bottom-28 right-8 z-30 flex items-end gap-2">
+                {showSkipIntroButton && (
                     <Button
                         variant={'default'}
                         onClick={() => handleSkipSegment('Intro')}
-                        className="cursor-pointer"
+                        className="cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
                         title={t('skipIntro')}
                     >
                         <SkipForward />
                         {t('skipIntro')}
                     </Button>
                 )}
-                {showSkipOutroButton && !showNextItemPrompt && (
+
+                {showManualNextButton && (
                     <Button
                         variant={'default'}
-                        onClick={() => handleSkipSegment('Outro')}
-                        className="cursor-pointer"
-                        title={t('skipOutro')}
+                        onClick={goToNextItem}
+                        className="cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95"
+                        title="Próximo episódio"
                     >
                         <SkipForward />
-                        {t('skipOutro')}
+                        Próximo episódio
                     </Button>
                 )}
-                {showNextItemPrompt && (
-                    <Card className="gap-2 w-60 md:w-80">
-                        <CardHeader>
-                            <CardTitle className="text-xl sm:text-2xl">
-                                {t('upNext', {
-                                    seconds: timeRemaining.toFixed(0),
-                                })}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="flex flex-col">
-                            <img
-                                src={getPrimaryImageUrl(nextItem.Id!, {
-                                    height: 180,
-                                    width: 320,
-                                })}
-                                alt={nextItem.Name || 'Next item poster'}
-                                className="w-full h-auto rounded mb-3 hidden sm:block"
-                            />
-                            <div className="flex items-center">
-                                <p>
-                                    {t('seasonEpisode', {
-                                        season: nextItem.ParentIndexNumber,
-                                        episode: nextItem.IndexNumber,
-                                    })}{' '}
-                                    ⋅ {nextItem.Name}
-                                </p>
-                            </div>
-                            <div className="flex items-center text-muted-foreground text-xs mb-3">
-                                <p>{ticksToReadableTime(nextItem.RunTimeTicks || 0)}</p>
-                            </div>
-                            <div className="flex items-center gap-2 w-full">
-                                <Button
-                                    variant={'default'}
-                                    className="flex-1"
-                                    onClick={() => {
-                                        if (!player || !nextItem) return;
-                                        player.pause();
-                                        markItemAsCompleted(item.Id);
-                                        navigate(
-                                            buildPlayerUrl(nextItem.Id!, backUrl ?? undefined)
-                                        );
-                                    }}
-                                >
-                                    <SkipForward />
-                                    {t('startNow')}
-                                </Button>
-                                <Button
-                                    variant={'outline'}
-                                    className="flex-1"
-                                    onClick={() => {
-                                        setDismissedNextItemPrompt(true);
-                                    }}
-                                >
-                                    {t('dismiss')}
-                                </Button>
-                            </div>
-                        </CardContent>
-                    </Card>
+
+                {autoNextCountdown !== null && nextItem && (
+                    <div className="w-72 rounded-xl border border-white/15 bg-black/85 p-4 text-white shadow-2xl backdrop-blur-md">
+                        <div className="text-xs uppercase tracking-[0.18em] text-white/55">
+                            Encerramento detectado
+                        </div>
+                        <div className="mt-1 text-lg font-medium">
+                            Próximo episódio em {autoNextCountdown}
+                        </div>
+                        <div className="mt-3 flex gap-2">
+                            <Button
+                                variant={'default'}
+                                className="flex-1"
+                                onClick={goToNextItem}
+                            >
+                                <SkipForward />
+                                Agora
+                            </Button>
+                            <Button
+                                variant={'outline'}
+                                className="flex-1"
+                                onClick={() => {
+                                    setAutoNextCountdown(null);
+                                    setSuppressAutoNextForItem(true);
+                                }}
+                            >
+                                Continuar assistindo
+                            </Button>
+                        </div>
+                    </div>
                 )}
             </div>
             <div
+                className={`absolute top-18<div
                 className={`absolute top-18 left-8 z-30 p-4 bg-black/70 text-white text-sm rounded-md max-w-sm ${showStats && stats ? '' : 'hidden'}`}
                 style={{
                     pointerEvents: showStats && stats ? 'auto' : 'none',
@@ -704,86 +752,13 @@ const PlayerControls = ({
             >
                 {/* Progress bar */}
                 {!isLive && (
-                    <div
-                        ref={progressRef}
-                        className="w-full h-3 rounded cursor-pointer mb-4 transition-all relative"
-                        onClick={handleProgressClick}
-                        onMouseMove={handleProgressHover}
-                        onMouseLeave={handleProgressLeave}
-                    >
-                        {/* Actually visible bar that's smaller for better asthetics */}
-                        <div className="absolute top-1 left-0 w-full h-1 bg-gray-600 rounded pointer-events-none z-0" />
-                        {/* buffered progress */}
-                        <div
-                            className="absolute top-1 left-0 h-1 bg-gray-500 rounded pointer-events-none z-5"
-                            style={{ width: `${bufferedPercentage}%` }}
-                        />
-                        {/** Bar that shows the hovered time */}
-                        <div
-                            className="absolute top-1 left-0 h-1 bg-white/20 rounded pointer-events-none z-10"
-                            style={{
-                                width:
-                                    hoverTime !== null ? `${(hoverTime / duration) * 100}%` : '0%',
-                            }}
-                        />
-                        {/* current progress */}
-                        <div
-                            className="absolute top-1 left-0 h-1 bg-brand rounded pointer-events-none z-15 transition-[width] duration-250 ease-linear"
-                            style={{ width: `${progressPercentage}%` }}
-                        />
-                        {/* Hover preview */}
-                        {hoverTime !== null &&
-                            item.Trickplay &&
-                            (() => {
-                                const trickplayInfo = getPrimaryTrickplayInfo(item.Trickplay);
-                                if (!trickplayInfo || hoverTime === null) return null;
-
-                                const { imageIndex, x, y, width, height } = getTrickplayTile(
-                                    hoverTime,
-                                    trickplayInfo
-                                );
-
-                                const previewWidth = width || 320;
-                                const halfWidth = previewWidth / 2;
-                                const clampedPosition = Math.max(
-                                    halfWidth,
-                                    Math.min(hoverPosition, window.innerWidth - halfWidth)
-                                );
-
-                                return (
-                                    <div
-                                        className="absolute bottom-4 -translate-x-1/2 text-white pointer-events-none z-40 flex flex-col items-center"
-                                        style={{ left: `${clampedPosition}px` }}
-                                    >
-                                        <div
-                                            className="relative overflow-hidden rounded-md mb-1"
-                                            style={{
-                                                width: width,
-                                                height: height,
-                                            }}
-                                        >
-                                            <img
-                                                src={getTrickplayImageUrl(
-                                                    item.Id!,
-                                                    width || 320,
-                                                    imageIndex
-                                                )}
-                                                style={{
-                                                    position: 'absolute',
-                                                    left: -x * (width || 0),
-                                                    top: -y * (height || 0),
-                                                    maxWidth: 'none',
-                                                }}
-                                                draggable={false}
-                                            />
-                                        </div>
-                                        <div className="text-center bg-black/90 p-1 px-2 rounded-md w-min">
-                                            {formatPlayTime(hoverTime)}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
-                    </div>
+                    <PlayerTimeline
+                        item={item}
+                        currentTime={currentTime}
+                        duration={duration}
+                        bufferedTime={bufferedTime}
+                        onSeek={seekTo}
+                    />
                 )}
 
                 {/* Controls */}
@@ -793,7 +768,7 @@ const PlayerControls = ({
                             <Button
                                 variant={'ghost'}
                                 size={'icon-lg'}
-                                className="cursor-pointer"
+                                className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                                 title={t('previousItem')}
                                 asChild
                             >
@@ -806,7 +781,7 @@ const PlayerControls = ({
                             variant={'ghost'}
                             size={'icon-lg'}
                             onClick={togglePlay}
-                            className="cursor-pointer"
+                            className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                         >
                             {isPlaying ? <Pause size={24} /> : <Play size={24} />}
                         </Button>
@@ -814,7 +789,7 @@ const PlayerControls = ({
                             <Button
                                 variant={'ghost'}
                                 size={'icon-lg'}
-                                className="cursor-pointer"
+                                className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                                 title={t('nextItem')}
                                 asChild
                             >
@@ -844,11 +819,64 @@ const PlayerControls = ({
                     </div>
 
                     <div className="flex items-center gap-2">
+                        {seriesId && (
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <Button
+                                        variant={'ghost'}
+                                        size={'icon-lg'}
+                                        className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
+                                        title="Automação desta série"
+                                    >
+                                        <Settings2 />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent
+                                    container={container}
+                                    align="end"
+                                    className="w-72"
+                                >
+                                    <DropdownMenuLabel>Automação desta série</DropdownMenuLabel>
+                                    <div className="px-2 pb-1 text-xs text-muted-foreground">
+                                        {item.SeriesName}
+                                    </div>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuCheckboxItem
+                                        checked={automationPreferences.autoSkipIntro}
+                                        onCheckedChange={(checked) =>
+                                            updateAutomationPreference(
+                                                'autoSkipIntro',
+                                                checked === true
+                                            )
+                                        }
+                                        onSelect={(event) => event.preventDefault()}
+                                    >
+                                        Pular abertura automaticamente
+                                    </DropdownMenuCheckboxItem>
+                                    <DropdownMenuCheckboxItem
+                                        checked={automationPreferences.autoNextOnOutro}
+                                        onCheckedChange={(checked) =>
+                                            updateAutomationPreference(
+                                                'autoNextOnOutro',
+                                                checked === true
+                                            )
+                                        }
+                                        onSelect={(event) => event.preventDefault()}
+                                    >
+                                        Ir para o próximo episódio automaticamente
+                                    </DropdownMenuCheckboxItem>
+                                    <DropdownMenuSeparator />
+                                    <div className="px-2 py-1 text-xs text-muted-foreground">
+                                        Preferência salva somente para esta série.
+                                    </div>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        )}
                         <Button
                             variant={'ghost'}
                             size={'icon-lg'}
                             onClick={() => setShowStats(!showStats)}
-                            className="cursor-pointer"
+                            className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                             title="Toggle Stats"
                         >
                             <Info />
@@ -859,7 +887,7 @@ const PlayerControls = ({
                                     <Button
                                         variant={'ghost'}
                                         size={'icon-lg'}
-                                        className="cursor-pointer"
+                                        className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                                     >
                                         <Subtitles />
                                     </Button>
@@ -894,7 +922,7 @@ const PlayerControls = ({
                                     <Button
                                         variant={'ghost'}
                                         size={'icon-lg'}
-                                        className="cursor-pointer"
+                                        className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                                     >
                                         <AudioLines />
                                     </Button>
@@ -923,7 +951,7 @@ const PlayerControls = ({
                             variant={'ghost'}
                             size={'icon-lg'}
                             onClick={toggleMute}
-                            className="cursor-pointer"
+                            className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                         >
                             {isMuted ? <VolumeX /> : <Volume2 />}
                         </Button>
@@ -940,7 +968,7 @@ const PlayerControls = ({
                                 variant={'ghost'}
                                 size={'icon-lg'}
                                 onClick={togglePiP}
-                                className="cursor-pointer"
+                                className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                                 title="Picture in Picture"
                             >
                                 <PictureInPicture2
@@ -953,7 +981,7 @@ const PlayerControls = ({
                             variant={'ghost'}
                             size={'icon-lg'}
                             onClick={toggleFullscreen}
-                            className="cursor-pointer"
+                            className="cursor-pointer transition-transform duration-150 hover:scale-110 active:scale-95"
                         >
                             {isFullscreen ? <Minimize /> : <Maximize />}
                         </Button>
