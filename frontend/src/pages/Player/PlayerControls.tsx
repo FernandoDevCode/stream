@@ -70,6 +70,7 @@ interface PlayerControlsProps {
     nextItem?: BaseItemDto | null;
     srcUrl: string;
     playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode';
+    mediaSourceId?: string;
     containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -87,6 +88,7 @@ const PlayerControls = ({
     nextItem,
     srcUrl,
     playMethod,
+    mediaSourceId,
     containerRef,
 }: PlayerControlsProps) => {
     const { t } = useTranslation('player');
@@ -496,6 +498,12 @@ const PlayerControls = ({
     useEffect(() => {
         if (autoNextCountdown === null) return;
 
+        if (!outroActive) {
+            setAutoNextCountdown(null);
+            outroAutoTriggeredRef.current = null;
+            return;
+        }
+
         if (autoNextCountdown <= 0) {
             setAutoNextCountdown(null);
             goToNextItem();
@@ -507,7 +515,7 @@ const PlayerControls = ({
         }, 1000);
 
         return () => window.clearTimeout(timeout);
-    }, [autoNextCountdown, goToNextItem]);
+    }, [autoNextCountdown, goToNextItem, outroActive]);
 
     const clampedCurrentTime = duration > 0 ? Math.min(currentTime, duration) : currentTime;
 
@@ -756,6 +764,7 @@ const PlayerControls = ({
                         currentTime={currentTime}
                         duration={duration}
                         bufferedTime={bufferedTime}
+                        mediaSourceId={mediaSourceId}
                         onSeek={seekTo}
                     />
                 )}
