@@ -129,6 +129,7 @@ const PlayerControls = ({
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
+    const [wallClockNow, setWallClockNow] = useState(() => Date.now());
     const [bufferedTime, setBufferedTime] = useState(0);
     const [volume, setVolume] = useState(() => {
         const saved = localStorage.getItem('playerVolume');
@@ -218,6 +219,11 @@ const PlayerControls = ({
     useEffect(() => {
         localStorage.setItem('playerVolume', volume.toString());
     }, [volume]);
+
+    useEffect(() => {
+        const interval = window.setInterval(() => setWallClockNow(Date.now()), 15_000);
+        return () => window.clearInterval(interval);
+    }, []);
 
     useEffect(() => {
         if (!player || player.isDisposed?.()) return;
@@ -437,7 +443,17 @@ const PlayerControls = ({
     const audioStreams = item.MediaStreams?.filter((s) => s.Type === 'Audio') || [];
     const subtitleStreams = item.MediaStreams?.filter((s) => s.Type === 'Subtitle') || [];
 
-    const timeRemaining = duration - currentTime;
+    const timeRemaining = Math.max(0, duration - currentTime);
+    const playbackRate = Math.max(0.1, player?.playbackRate?.() || 1);
+    const endTimeLabel =
+        duration > 0
+            ? new Date(
+                  wallClockNow + (timeRemaining / playbackRate) * 1000
+              ).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+              })
+            : null;
     const showNextItemPrompt =
         nextItem &&
         duration > 0 &&
@@ -526,8 +542,6 @@ const PlayerControls = ({
                             </div>
                             <div className="flex items-center text-muted-foreground text-xs mb-3">
                                 <p>{ticksToReadableTime(nextItem.RunTimeTicks || 0)}</p>
-                                <Dot />
-                                <p>Ends at {formatPlayTime(duration)}</p>
                             </div>
                             <div className="flex items-center gap-2 w-full">
                                 <Button
@@ -815,8 +829,15 @@ const PlayerControls = ({
                                 {t('live')}
                             </div>
                         ) : (
-                            <div className="text-sm ml-2">
-                                {formatPlayTime(clampedCurrentTime)} / {formatPlayTime(duration)}
+                            <div className="text-sm ml-2 flex items-center gap-2">
+                                <span>
+                                    {formatPlayTime(clampedCurrentTime)} / {formatPlayTime(duration)}
+                                </span>
+                                {endTimeLabel && (
+                                    <span className="text-white/60">
+                                        Â· termina Ã s {endTimeLabel}
+                                    </span>
+                                )}
                             </div>
                         )}
                     </div>
