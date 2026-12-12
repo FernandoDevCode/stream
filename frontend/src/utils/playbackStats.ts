@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { VideoJsPlayer } from '@/pages/Player/PlayerPage';
+import type { VideoJsPlayer } from '@/pages/Player/VideoPlayer';
 import type { BaseItemDto, SessionInfoDto } from '@jellyfin/sdk/lib/generated-client/models';
 
 interface PlaybackInfo {

@@ -1,0 +1,25 @@
+export const externalText = {
+    heading: 'Fontes externas',
+    description: 'Cadastre séries e episódios para assistir a transmissões HLS VOD autorizadas.',
+    seriesTitle: 'Nome da série',
+    episodeTitle: 'Nome do episódio',
+    addSeries: 'Adicionar série',
+    addEpisode: 'Adicionar episódio',
+    earlier: 'Mover para cima',
+    later: 'Mover para baixo',
+    open: 'Abrir episódio',
+    resume: 'Retomar',
+    finished: 'Concluído',
+    storageError: 'Não foi possível salvar os dados locais.',
+    missingEpisode: 'Episódio não encontrado.',
+    source: 'URL HLS autorizada',
+    sourceHelp:
+        'O catálogo e a minutagem ficam salvos neste perfil. Informe a URL novamente após reiniciar.',
+    invalidSource: 'Informe uma URL HTTP ou HTTPS válida, sem credenciais embutidas.',
+    play: 'Reproduzir',
+    playbackError:
+        'Não foi possível reproduzir a fonte HLS. Confira a URL e o acesso concedido pelo provedor.',
+    liveError: 'Informe uma fonte HLS sob demanda para reproduzir este episódio.',
+    back: 'Voltar ao catálogo',
+    changeSource: 'Trocar URL',
+};

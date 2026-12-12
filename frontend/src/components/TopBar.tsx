@@ -1,5 +1,7 @@
+import { useMusicPlayback } from '@/hooks/useMusicPlayback';
 import { useState, useRef, useEffect, type CSSProperties } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { externalText } from '@/pages/External/externalText';
 import {
     ChartLine,
     Check,
@@ -659,6 +661,20 @@ const UserMenu = () => {
 
 const TopBar = ({ overlay = false }: { overlay?: boolean }) => {
     const { t } = useTranslation('sidebar');
+    const { currentTrack, clearPlayback } = useMusicPlayback();
+    const handleExternalLink = (event: React.MouseEvent) => {
+        if (
+            currentTrack &&
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.defaultPrevented
+        ) {
+            clearPlayback();
+        }
+    };
     const { config } = useConfig();
     const { data: views } = useUserViews();
     const { theme } = useTheme();
@@ -869,6 +885,13 @@ const TopBar = ({ overlay = false }: { overlay?: boolean }) => {
                             </Link>
                         </Button>
 
+                        <Button asChild variant="ghost" size="sm">
+                            <Link to="/external" onClick={handleExternalLink}>
+                                <ExternalLink className="h-4 w-4" />
+                                {externalText.heading}
+                            </Link>
+                        </Button>
+
                         {config?.streamystatsUrl && config?.showStreamystatsButton && (
                             <Button
                                 variant="ghost"
@@ -934,6 +957,16 @@ const TopBar = ({ overlay = false }: { overlay?: boolean }) => {
                         <Button asChild variant="ghost" size="icon" className="h-8 w-8">
                             <Link to="/search">
                                 <Search className="h-4 w-4" />
+                            </Link>
+                        </Button>
+
+                        <Button asChild variant="ghost" size="icon" className="h-8 w-8">
+                            <Link
+                                to="/external"
+                                aria-label={externalText.heading}
+                                onClick={handleExternalLink}
+                            >
+                                <ExternalLink className="h-4 w-4" />
                             </Link>
                         </Button>
 

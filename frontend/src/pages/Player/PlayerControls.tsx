@@ -16,13 +16,7 @@ import {
     SkipBack,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { Link, useNavigate, useSearchParams } from 'react-router';
-import type {
-    BaseItemDto,
-    MediaSegmentDto,
-    MediaSegmentType,
-    TrickplayInfoDto,
-} from '@jellyfin/sdk/lib/generated-client/models';
+import { Link } from 'react-router';
 import { Slider } from '../../components/ui/slider';
 import {
     DropdownMenu,
@@ -33,96 +27,77 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { formatPlayTime, ticksToReadableTime, ticksToSeconds } from '@pelagica/core';
-import { buildPlayerUrl } from '@/utils/playerUrl';
+import { formatPlayTime } from '@pelagica/core';
 import { isDesktopApp } from '@/utils/desktopApp';
 import { useTranslation } from 'react-i18next';
 import { usePlayerKeyboardControls } from '@/hooks/usePlayerKeyboardControls';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { getLogoUrl, getPrimaryImageUrl, getTrickplayImageUrl } from '@pelagica/core';
-import { useReportPlaybackProgress } from '@pelagica/core';
-import { getRuntimePlaybackStats, type RuntimePlaybackStats } from '@/utils/playbackStats';
-import { useSession } from '@pelagica/core';
-import {
-    removeLastSubtitleLanguage,
-    setLastAudioLanguage,
-    setLastSubtitleLanguage,
-} from '@/utils/localstorageLastlanguage';
-import { useConfig } from '@pelagica/core';
+import type { RuntimePlaybackStats } from '@/utils/playbackStats';
+import type { VideoJsPlayer } from './VideoPlayer';
 
-function getPrimaryTrickplayInfo(trickplay?: BaseItemDto['Trickplay']) {
-    if (!trickplay) return null;
-
-    const entries = Object.values(trickplay);
-    const first = entries[0];
-    if (!first) return null;
-    const subEntries = Object.values(first);
-    return subEntries[0] || null;
+interface TrackMenu {
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
 }
 
-function getTrickplayTile(time: number, trickplay: TrickplayInfoDto) {
-    const interval = trickplay.Interval ?? 1;
-    const tileWidth = trickplay.TileWidth ?? 1;
-    const tileHeight = trickplay.TileHeight ?? 1;
+interface AdjacentEpisode {
+    href: string;
+    title: string;
+    episodeNumber?: { season?: number | null; episode?: number | null };
+    poster?: string;
+    runtime?: string;
+    onNavigate?: () => void;
+}
 
-    const timeMs = time * 1000;
-    const thumbnailIndex = Math.floor(timeMs / interval);
-    const tilesPerImage = tileWidth * tileHeight;
-
-    const imageIndex = Math.floor(thumbnailIndex / tilesPerImage);
-    const tileIndex = thumbnailIndex % tilesPerImage;
-
-    const x = tileIndex % tileWidth;
-    const y = Math.floor(tileIndex / tileWidth);
-
-    // console.log({
-    //     time,
-    //     interval: trickplay.Interval,
-    //     thumbnailIndex,
-    //     tilesPerImage,
-    //     imageIndex,
-    //     totalImages: Math.ceil((trickplay.ThumbnailCount ?? 0) / tilesPerImage),
-    // });
-
-    return {
-        thumbnailIndex,
-        imageIndex,
-        x,
-        y,
-        width: trickplay.Width,
-        height: trickplay.Height,
-    };
+interface SkipSegment {
+    start: number;
+    end: number;
 }
 
 interface PlayerControlsProps {
-    item: BaseItemDto;
-    player: ReturnType<typeof import('video.js').default> | null;
-    audioTrackIndex: number | null;
-    onAudioTrackChange: (index: number) => void;
-    subtitleTrackIndex: number | null;
-    onSubtitleTrackChange: (index: number | null) => void;
+    title?: string | null;
+    logoUrl?: string;
+    player: VideoJsPlayer | null;
+    audio?: TrackMenu;
+    subtitles?: TrackMenu;
     isFullscreen: boolean;
     onFullscreenToggle?: () => void;
-    mediaSegments?: MediaSegmentDto[];
-    previousItem?: BaseItemDto | null;
-    nextItem?: BaseItemDto | null;
-    srcUrl: string;
+    isLive?: boolean;
+    intro?: SkipSegment;
+    outro?: SkipSegment;
+    previousItem?: AdjacentEpisode;
+    nextItem?: AdjacentEpisode;
+    onBack: () => void;
+    onEnded?: () => void;
+    onStartNext?: () => void;
+    stats?: RuntimePlaybackStats | null;
+    onStatsToggle?: () => void;
+    renderPreview?: (time: number, position: number) => React.ReactNode;
+    extraControls?: React.ReactNode;
     containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
 const PlayerControls = ({
-    item,
+    title,
+    logoUrl,
     player,
-    audioTrackIndex,
-    onAudioTrackChange,
-    subtitleTrackIndex,
-    onSubtitleTrackChange,
+    audio,
+    subtitles,
     isFullscreen,
     onFullscreenToggle,
-    mediaSegments,
+    isLive,
+    intro,
+    outro,
     previousItem,
     nextItem,
-    srcUrl,
+    onBack,
+    onEnded,
+    onStartNext,
+    stats,
+    onStatsToggle,
+    renderPreview,
+    extraControls,
     containerRef,
 }: PlayerControlsProps) => {
     const { t } = useTranslation('player');
@@ -142,38 +117,13 @@ const PlayerControls = ({
     const [isPiP, setIsPiP] = useState(false);
     const progressRef = useRef<HTMLDivElement>(null);
     const hideTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
-    const backUrl = searchParams.get('backUrl');
-    const { reportProgress } = useReportPlaybackProgress();
     const [dismissedNextItemPrompt, setDismissedNextItemPrompt] = useState(false);
-    const [stats, setStats] = useState<RuntimePlaybackStats | null>(null);
-    const [showStats, setShowStats] = useState(false);
     const [container, setContainer] = useState<HTMLElement | null>(null);
-    const { data: session } = useSession(item.Id, showStats);
     const [backButtonLogoFailed, setBackButtonLogoFailed] = useState(false);
-    const { config } = useConfig();
-
-    const handleBack = () => {
-        if (backUrl) {
-            navigate(backUrl);
-        } else {
-            navigate(-1);
-        }
-    };
 
     useEffect(() => {
         setContainer(containerRef.current);
     }, [containerRef]);
-
-    useEffect(() => {
-        if (!player) return;
-        const update = () =>
-            setStats(getRuntimePlaybackStats(player, item, session, audioTrackIndex, srcUrl));
-        update();
-        const interval = setInterval(update, 2000);
-        return () => clearInterval(interval);
-    }, [player, item, session, audioTrackIndex, srcUrl, showStats]);
 
     const resetHideTimeout = () => {
         setShowControls(true);
@@ -195,18 +145,6 @@ const PlayerControls = ({
             clearTimeout(hideTimeoutRef.current);
         }
     };
-
-    const markItemAsCompleted = useCallback(
-        (itemId: string | undefined) => {
-            if (!itemId) return;
-            reportProgress({
-                itemId,
-                positionTicks: item.RunTimeTicks || 0,
-                isPaused: true,
-            });
-        },
-        [item.RunTimeTicks, reportProgress]
-    );
 
     useEffect(() => {
         return () => {
@@ -232,19 +170,16 @@ const PlayerControls = ({
 
         const updatePlayState = () => setIsPlaying(!player.paused());
         const updateTime = () => setCurrentTime(player.currentTime() || 0);
-        const updateDuration = () => setDuration(player.duration() || 0);
+        const updateDuration = () => {
+            const runtime = player.duration();
+            setDuration(typeof runtime === 'number' && Number.isFinite(runtime) ? runtime : 0);
+        };
         const updateMuted = () => setIsMuted(player.muted() || false);
         const updateBuffered = () => {
             const buffered = player.buffered();
             if (buffered && buffered.length > 0) {
                 setBufferedTime(buffered.end(buffered.length - 1));
             }
-        };
-
-        const handleEnded = () => {
-            if (!nextItem) return;
-            markItemAsCompleted(item.Id);
-            navigate(buildPlayerUrl(nextItem.Id!, backUrl ?? undefined));
         };
 
         // PiP event listeners
@@ -261,9 +196,11 @@ const PlayerControls = ({
         player.on('timeupdate', updateTime);
         player.on('timeupdate', updateBuffered);
         player.on('loadedmetadata', updateDuration);
+        player.on('durationchange', updateDuration);
+        updateDuration();
         player.on('progress', updateBuffered);
         player.on('volumechange', updateMuted);
-        player.on('ended', handleEnded);
+        if (onEnded) player.on('ended', onEnded);
 
         return () => {
             player.off('play', updatePlayState);
@@ -271,30 +208,22 @@ const PlayerControls = ({
             player.off('timeupdate', updateTime);
             player.off('timeupdate', updateBuffered);
             player.off('loadedmetadata', updateDuration);
+            player.off('durationchange', updateDuration);
             player.off('progress', updateBuffered);
             player.off('volumechange', updateMuted);
-            player.off('ended', handleEnded);
+            if (onEnded) player.off('ended', onEnded);
 
             if (videoEl) {
                 videoEl.removeEventListener('enterpictureinpicture', handleEnterPiP);
                 videoEl.removeEventListener('leavepictureinpicture', handleLeavePiP);
             }
         };
-    }, [
-        player,
-        volume,
-        nextItem,
-        dismissedNextItemPrompt,
-        item.Id,
-        navigate,
-        markItemAsCompleted,
-        backUrl,
-    ]);
+    }, [player, volume, onEnded]);
 
     const togglePlay = useCallback(() => {
         if (!player) return;
         if (player.paused()) {
-            player.play();
+            void player.play()?.catch(() => {});
         } else {
             player.pause();
         }
@@ -355,37 +284,6 @@ const PlayerControls = ({
         onFullscreenToggle?.();
     }, [onFullscreenToggle]);
 
-    const handleAudioTrackChange = (value: string) => {
-        const index = parseInt(value, 10);
-        onAudioTrackChange(index);
-        setLastAudioLanguage(item.Id || '', index);
-    };
-
-    const handleSubtitleTrackChange = (value: string) => {
-        if (value === 'off') {
-            onSubtitleTrackChange(null);
-            removeLastSubtitleLanguage(item.Id || '');
-        } else {
-            const index = parseInt(value, 10);
-            onSubtitleTrackChange(index);
-            setLastSubtitleLanguage(item.Id || '', index);
-        }
-    };
-
-    const getMediaSegment = (type: MediaSegmentType) => {
-        if (!mediaSegments || mediaSegments.length === 0) return null;
-        return mediaSegments.find((segment) => segment.Type === type) || null;
-    };
-
-    const handleSkipSegment = (type: MediaSegmentType) => {
-        if (!player) return;
-        const segment = getMediaSegment(type);
-        if (segment?.EndTicks) {
-            const endSeconds = ticksToSeconds(segment.EndTicks);
-            player.currentTime(endSeconds);
-        }
-    };
-
     const handleSeekBackward = useCallback(() => {
         if (!player) return;
         const newTime = Math.max(0, (player.currentTime() || 0) - 10);
@@ -407,21 +305,8 @@ const PlayerControls = ({
         handleSeekForward,
     });
 
-    const introSegment = getMediaSegment('Intro');
-    const showSkipIntroButton =
-        introSegment &&
-        introSegment.StartTicks != null &&
-        introSegment.EndTicks != null &&
-        currentTime > ticksToSeconds(introSegment.StartTicks) &&
-        currentTime < ticksToSeconds(introSegment.EndTicks);
-
-    const outtroSegment = getMediaSegment('Outro');
-    const showSkipOutroButton =
-        outtroSegment &&
-        outtroSegment.StartTicks != null &&
-        outtroSegment.EndTicks != null &&
-        currentTime > ticksToSeconds(outtroSegment.StartTicks) &&
-        currentTime < ticksToSeconds(outtroSegment.EndTicks);
+    const showSkipIntroButton = intro && currentTime > intro.start && currentTime < intro.end;
+    const showSkipOutroButton = outro && currentTime > outro.start && currentTime < outro.end;
 
     const clampedCurrentTime = duration > 0 ? Math.min(currentTime, duration) : currentTime;
     const progressPercentage = Math.min(
@@ -430,29 +315,17 @@ const PlayerControls = ({
     );
     const bufferedPercentage = Math.min(100, duration > 0 ? (bufferedTime / duration) * 100 : 0);
 
-    const title =
-        item.Type === 'Episode'
-            ? `${item.SeriesName} - S${item.ParentIndexNumber}E${item.IndexNumber} - ${item.Name}`
-            : item.Name;
-
-    const backButtonImageId = item.Type === 'Episode' ? item.SeriesId : item.Id;
-    const backButtonImageTag = item.Type === 'Episode' ? undefined : item.ImageTags?.Logo;
-
-    const isLive = item.Type === 'TvChannel';
-
-    const audioStreams = item.MediaStreams?.filter((s) => s.Type === 'Audio') || [];
-    const subtitleStreams = item.MediaStreams?.filter((s) => s.Type === 'Subtitle') || [];
-
     const timeRemaining = Math.max(0, duration - currentTime);
     const playbackRate = Math.max(0.1, player?.playbackRate?.() || 1);
     const endTimeLabel =
         duration > 0
-            ? new Date(
-                  wallClockNow + (timeRemaining / playbackRate) * 1000
-              ).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-              })
+            ? new Date(wallClockNow + (timeRemaining / playbackRate) * 1000).toLocaleTimeString(
+                  [],
+                  {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                  }
+              )
             : null;
     const showNextItemPrompt =
         nextItem &&
@@ -471,15 +344,15 @@ const PlayerControls = ({
                 }}
                 onMouseMove={handleMouseMove}
             >
-                <Button variant="ghost" onClick={handleBack}>
+                <Button variant="ghost" onClick={onBack}>
                     <ArrowLeft />
                 </Button>
-                {backButtonLogoFailed || (config && !config.showLogoInPlayerControls) ? (
+                {backButtonLogoFailed || !logoUrl ? (
                     <h1>{title}</h1>
                 ) : (
                     <img
                         className="h-9 object-contain"
-                        src={getLogoUrl(backButtonImageId!, { maxHeight: 40 }, backButtonImageTag)}
+                        src={logoUrl}
                         onError={() => setBackButtonLogoFailed(true)}
                     />
                 )}
@@ -494,7 +367,7 @@ const PlayerControls = ({
                 {showSkipIntroButton && !showNextItemPrompt && (
                     <Button
                         variant={'default'}
-                        onClick={() => handleSkipSegment('Intro')}
+                        onClick={() => player?.currentTime(intro.end)}
                         className="cursor-pointer"
                         title={t('skipIntro')}
                     >
@@ -505,7 +378,7 @@ const PlayerControls = ({
                 {showSkipOutroButton && !showNextItemPrompt && (
                     <Button
                         variant={'default'}
-                        onClick={() => handleSkipSegment('Outro')}
+                        onClick={() => player?.currentTime(outro.end)}
                         className="cursor-pointer"
                         title={t('skipOutro')}
                     >
@@ -523,38 +396,30 @@ const PlayerControls = ({
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="flex flex-col">
-                            <img
-                                src={getPrimaryImageUrl(nextItem.Id!, {
-                                    height: 180,
-                                    width: 320,
-                                })}
-                                alt={nextItem.Name || 'Next item poster'}
-                                className="w-full h-auto rounded mb-3 hidden sm:block"
-                            />
+                            {nextItem.poster && (
+                                <img
+                                    src={nextItem.poster}
+                                    alt={nextItem.title || 'Next item poster'}
+                                    className="w-full h-auto rounded mb-3 hidden sm:block"
+                                />
+                            )}
                             <div className="flex items-center">
                                 <p>
-                                    {t('seasonEpisode', {
-                                        season: nextItem.ParentIndexNumber,
-                                        episode: nextItem.IndexNumber,
-                                    })}{' '}
-                                    ⋅ {nextItem.Name}
+                                    {nextItem.episodeNumber &&
+                                        t('seasonEpisode', nextItem.episodeNumber) + ' ⋅ '}
+                                    {nextItem.title}
                                 </p>
                             </div>
-                            <div className="flex items-center text-muted-foreground text-xs mb-3">
-                                <p>{ticksToReadableTime(nextItem.RunTimeTicks || 0)}</p>
-                            </div>
+                            {nextItem.runtime && (
+                                <div className="flex items-center text-muted-foreground text-xs mb-3">
+                                    <p>{nextItem.runtime}</p>
+                                </div>
+                            )}
                             <div className="flex items-center gap-2 w-full">
                                 <Button
                                     variant={'default'}
                                     className="flex-1"
-                                    onClick={() => {
-                                        if (!player || !nextItem) return;
-                                        player.pause();
-                                        markItemAsCompleted(item.Id);
-                                        navigate(
-                                            buildPlayerUrl(nextItem.Id!, backUrl ?? undefined)
-                                        );
-                                    }}
+                                    onClick={onStartNext}
                                 >
                                     <SkipForward />
                                     {t('startNow')}
@@ -574,9 +439,9 @@ const PlayerControls = ({
                 )}
             </div>
             <div
-                className={`absolute top-18 left-8 z-30 p-4 bg-black/70 text-white text-sm rounded-md max-w-sm ${showStats && stats ? '' : 'hidden'}`}
+                className={`absolute top-18 left-8 z-30 p-4 bg-black/70 text-white text-sm rounded-md max-w-sm ${stats ? '' : 'hidden'}`}
                 style={{
-                    pointerEvents: showStats && stats ? 'auto' : 'none',
+                    pointerEvents: stats ? 'auto' : 'none',
                 }}
                 onMouseEnter={handleMouseMove}
                 onMouseMove={handleMouseMove}
@@ -732,57 +597,7 @@ const PlayerControls = ({
                             style={{ width: `${progressPercentage}%` }}
                         />
                         {/* Hover preview */}
-                        {hoverTime !== null &&
-                            item.Trickplay &&
-                            (() => {
-                                const trickplayInfo = getPrimaryTrickplayInfo(item.Trickplay);
-                                if (!trickplayInfo || hoverTime === null) return null;
-
-                                const { imageIndex, x, y, width, height } = getTrickplayTile(
-                                    hoverTime,
-                                    trickplayInfo
-                                );
-
-                                const previewWidth = width || 320;
-                                const halfWidth = previewWidth / 2;
-                                const clampedPosition = Math.max(
-                                    halfWidth,
-                                    Math.min(hoverPosition, window.innerWidth - halfWidth)
-                                );
-
-                                return (
-                                    <div
-                                        className="absolute bottom-4 -translate-x-1/2 text-white pointer-events-none z-40 flex flex-col items-center"
-                                        style={{ left: `${clampedPosition}px` }}
-                                    >
-                                        <div
-                                            className="relative overflow-hidden rounded-md mb-1"
-                                            style={{
-                                                width: width,
-                                                height: height,
-                                            }}
-                                        >
-                                            <img
-                                                src={getTrickplayImageUrl(
-                                                    item.Id!,
-                                                    width || 320,
-                                                    imageIndex
-                                                )}
-                                                style={{
-                                                    position: 'absolute',
-                                                    left: -x * (width || 0),
-                                                    top: -y * (height || 0),
-                                                    maxWidth: 'none',
-                                                }}
-                                                draggable={false}
-                                            />
-                                        </div>
-                                        <div className="text-center bg-black/90 p-1 px-2 rounded-md w-min">
-                                            {formatPlayTime(hoverTime)}
-                                        </div>
-                                    </div>
-                                );
-                            })()}
+                        {hoverTime !== null && renderPreview?.(hoverTime, hoverPosition)}
                     </div>
                 )}
 
@@ -797,7 +612,23 @@ const PlayerControls = ({
                                 title={t('previousItem')}
                                 asChild
                             >
-                                <Link to={buildPlayerUrl(previousItem.Id!, backUrl ?? undefined)}>
+                                <Link
+                                    to={previousItem.href}
+                                    onClick={(event) => {
+                                        if (
+                                            !previousItem.onNavigate ||
+                                            event.button !== 0 ||
+                                            event.metaKey ||
+                                            event.ctrlKey ||
+                                            event.shiftKey ||
+                                            event.altKey ||
+                                            event.defaultPrevented
+                                        )
+                                            return;
+                                        event.preventDefault();
+                                        previousItem.onNavigate();
+                                    }}
+                                >
                                     <SkipBack size={24} />
                                 </Link>
                             </Button>
@@ -818,7 +649,23 @@ const PlayerControls = ({
                                 title={t('nextItem')}
                                 asChild
                             >
-                                <Link to={buildPlayerUrl(nextItem.Id!, backUrl ?? undefined)}>
+                                <Link
+                                    to={nextItem.href}
+                                    onClick={(event) => {
+                                        if (
+                                            !nextItem.onNavigate ||
+                                            event.button !== 0 ||
+                                            event.metaKey ||
+                                            event.ctrlKey ||
+                                            event.shiftKey ||
+                                            event.altKey ||
+                                            event.defaultPrevented
+                                        )
+                                            return;
+                                        event.preventDefault();
+                                        nextItem.onNavigate();
+                                    }}
+                                >
                                     <SkipForward size={24} />
                                 </Link>
                             </Button>
@@ -831,7 +678,8 @@ const PlayerControls = ({
                         ) : (
                             <div className="text-sm ml-2 flex items-center gap-2">
                                 <span>
-                                    {formatPlayTime(clampedCurrentTime)} / {formatPlayTime(duration)}
+                                    {formatPlayTime(clampedCurrentTime)} /{' '}
+                                    {formatPlayTime(duration)}
                                 </span>
                                 {endTimeLabel && (
                                     <span className="text-white/60">
@@ -844,16 +692,19 @@ const PlayerControls = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <Button
-                            variant={'ghost'}
-                            size={'icon-lg'}
-                            onClick={() => setShowStats(!showStats)}
-                            className="cursor-pointer"
-                            title="Toggle Stats"
-                        >
-                            <Info />
-                        </Button>
-                        {subtitleStreams.length > 0 && (
+                        {extraControls}
+                        {onStatsToggle && (
+                            <Button
+                                variant={'ghost'}
+                                size={'icon-lg'}
+                                onClick={onStatsToggle}
+                                className="cursor-pointer"
+                                title="Toggle Stats"
+                            >
+                                <Info />
+                            </Button>
+                        )}
+                        {subtitles && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button
@@ -868,27 +719,22 @@ const PlayerControls = ({
                                     <DropdownMenuLabel>{t('subtitles')}</DropdownMenuLabel>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuRadioGroup
-                                        value={subtitleTrackIndex?.toString() || 'off'}
-                                        onValueChange={handleSubtitleTrackChange}
+                                        value={subtitles.value}
+                                        onValueChange={subtitles.onChange}
                                     >
                                         <DropdownMenuRadioItem value="off">
                                             {t('off')}
                                         </DropdownMenuRadioItem>
-                                        {subtitleStreams.map((stream, index) => (
-                                            <DropdownMenuRadioItem
-                                                key={index}
-                                                value={index.toString()}
-                                            >
-                                                {stream.DisplayTitle ||
-                                                    stream.Language ||
-                                                    'Unknown'}
+                                        {subtitles.options.map(({ value, label }) => (
+                                            <DropdownMenuRadioItem key={value} value={value}>
+                                                {label}
                                             </DropdownMenuRadioItem>
                                         ))}
                                     </DropdownMenuRadioGroup>
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         )}
-                        {audioStreams.length > 1 && (
+                        {audio && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button
@@ -903,16 +749,12 @@ const PlayerControls = ({
                                     <DropdownMenuLabel>{t('audioTracks')}</DropdownMenuLabel>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuRadioGroup
-                                        value={audioTrackIndex?.toString() || ''}
-                                        onValueChange={handleAudioTrackChange}
+                                        value={audio.value}
+                                        onValueChange={audio.onChange}
                                     >
-                                        {audioStreams.map((stream, index) => (
-                                            <DropdownMenuRadioItem
-                                                key={index}
-                                                value={stream.Index!.toString()}
-                                            >
-                                                {stream.Language || 'Unknown Language'} -{' '}
-                                                {stream.Codec}
+                                        {audio.options.map(({ value, label }) => (
+                                            <DropdownMenuRadioItem key={value} value={value}>
+                                                {label}
                                             </DropdownMenuRadioItem>
                                         ))}
                                     </DropdownMenuRadioGroup>

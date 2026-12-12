@@ -3,7 +3,7 @@ import videojs from 'video.js';
 import 'video.js/dist/video-js.css';
 import JASSUB from 'jassub';
 
-type VideoJsPlayer = ReturnType<typeof videojs>;
+export type VideoJsPlayer = ReturnType<typeof videojs>;
 
 export interface SubtitleTrack {
     src: string;
@@ -17,36 +17,42 @@ interface VideoPlayerProps {
     src: string;
     srcType?: string;
     poster?: string;
-    startTicks: number;
+    startTicks?: number;
+    resumeSeconds?: number;
     subtitles?: SubtitleTrack[];
     subtitleFonts?: string[];
     onReady?: (player: VideoJsPlayer) => void;
     onPlaybackError?: (error: MediaError | null) => void;
-    pendingAudioSwitchSeekRef: React.MutableRefObject<number | null>;
-    subtitleTrackIndex: number | null;
+    onUnsupportedLive?: () => void;
+    pendingAudioSwitchSeekRef?: React.MutableRefObject<number | null>;
+    subtitleTrackIndex?: number | null;
 }
 
 const VideoPlayer = ({
     src,
     srcType = 'application/x-mpegURL',
     poster,
-    startTicks,
+    startTicks = 0,
+    resumeSeconds,
     subtitles,
     subtitleFonts,
     onReady,
     onPlaybackError,
     pendingAudioSwitchSeekRef,
-    subtitleTrackIndex,
+    onUnsupportedLive,
+    subtitleTrackIndex = null,
 }: VideoPlayerProps) => {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const playerRef = useRef<VideoJsPlayer | null>(null);
     const hasSeekedRef = useRef(false);
     const assRendererRef = useRef<JASSUB | null>(null);
     const onPlaybackErrorRef = useRef(onPlaybackError);
+    const onUnsupportedLiveRef = useRef(onUnsupportedLive);
 
     useEffect(() => {
         onPlaybackErrorRef.current = onPlaybackError;
-    }, [onPlaybackError]);
+        onUnsupportedLiveRef.current = onUnsupportedLive;
+    }, [onPlaybackError, onUnsupportedLive]);
 
     useEffect(() => {
         if (!videoRef.current) return;
@@ -69,7 +75,7 @@ const VideoPlayer = ({
 
         player.on('error', () => {
             const mediaError = player.error() as unknown as MediaError | null;
-            console.error('video.js playback error:', mediaError);
+            if (resumeSeconds === undefined) console.error('video.js playback error:', mediaError);
             onPlaybackErrorRef.current?.(mediaError);
         });
 
@@ -85,7 +91,7 @@ const VideoPlayer = ({
                 playerRef.current = null;
             }
         };
-    }, [onReady, poster]);
+    }, [onReady, poster, resumeSeconds]);
 
     const startTicksRef = useRef(startTicks);
 
@@ -102,9 +108,40 @@ const VideoPlayer = ({
 
         const player = playerRef.current;
 
+        if (resumeSeconds !== undefined) {
+            const startExternalVod = () => {
+                const duration = player.duration();
+                if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+                    onUnsupportedLiveRef.current?.();
+                    return;
+                }
+
+                const ranges = player.seekable();
+                if (resumeSeconds > 0 && ranges.length > 0) {
+                    const requested = Math.min(resumeSeconds, Math.max(0, duration - 0.25));
+                    let target = ranges.start(0);
+                    for (let index = 0; index < ranges.length; index++) {
+                        const start = ranges.start(index);
+                        const end = Math.max(start, ranges.end(index) - 0.25);
+                        const candidate = Math.max(start, Math.min(requested, end));
+                        if (Math.abs(candidate - requested) < Math.abs(target - requested)) {
+                            target = candidate;
+                        }
+                    }
+                    player.currentTime(target);
+                }
+                // The custom play button remains available if the browser blocks autoplay.
+                void player.play()?.catch(() => {});
+            };
+
+            player.one('canplay', startExternalVod);
+            player.src({ src, type: srcType });
+            return () => player.off('canplay', startExternalVod);
+        }
+
         let seekTo: number | null = null;
 
-        if (pendingAudioSwitchSeekRef.current !== null) {
+        if (pendingAudioSwitchSeekRef && pendingAudioSwitchSeekRef.current !== null) {
             seekTo = pendingAudioSwitchSeekRef.current;
             pendingAudioSwitchSeekRef.current = null;
         } else if (!hasSeekedRef.current && startTicksRef.current > 0) {
@@ -130,7 +167,7 @@ const VideoPlayer = ({
         }
 
         player.play()?.catch(console.error);
-    }, [src, srcType, pendingAudioSwitchSeekRef]);
+    }, [src, srcType, pendingAudioSwitchSeekRef, resumeSeconds]);
 
     useEffect(() => {
         if (!playerRef.current) return;

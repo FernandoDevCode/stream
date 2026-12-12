@@ -4,3 +4,7 @@ export function buildPlayerUrl(itemId: string, backUrl?: string): string {
     }
     return `/play/${itemId}`;
 }
+
+export function buildExternalPlayerUrl(episodeId: string): string {
+    return '/external/play/' + encodeURIComponent(episodeId);
+}

@@ -4,8 +4,8 @@ import { usePlaybackStart } from '@pelagica/core';
 import { usePlaybackStop } from '@pelagica/core';
 import { useCloseLiveStream } from '@pelagica/core';
 import { useParams } from 'react-router';
-import VideoPlayer, { type SubtitleTrack } from '@/pages/Player/VideoPlayer';
-import PlayerControls from '@/pages/Player/PlayerControls';
+import VideoPlayer, { type SubtitleTrack, type VideoJsPlayer } from '@/pages/Player/VideoPlayer';
+import JellyfinPlayerControls from './JellyfinPlayerControls';
 import PlayerLoading from '@/pages/Player/PlayerLoading';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -36,8 +36,6 @@ import {
 const PLAYBACK_PROGRESS_REPORT_MIN_PLAYTIME_SECONDS = 5;
 const PLAYBACK_PROGRESS_REPORT_INTERVAL_MS = 5000;
 const FONT_ATTACHMENT_EXTENSION_PATTERN = /\.(ttf|otf|woff2?)$/i;
-
-export type VideoJsPlayer = ReturnType<typeof import('video.js').default>;
 
 const PlayerPage = () => {
     const { t } = useTranslation('player');
@@ -422,7 +420,7 @@ const PlayerPage = () => {
                 pendingAudioSwitchSeekRef={pendingAudioSwitchSeekRef}
                 subtitleTrackIndex={subtitleTrackIndex}
             />
-            <PlayerControls
+            <JellyfinPlayerControls
                 item={item}
                 player={player}
                 audioTrackIndex={audioTrackIndex}
