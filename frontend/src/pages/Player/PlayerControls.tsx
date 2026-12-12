@@ -835,7 +835,8 @@ const PlayerControls = ({
                                 </span>
                                 {endTimeLabel && (
                                     <span className="text-white/60">
-                                        Â· termina Ã s {endTimeLabel}
+                                        {'\u00b7 termina \u00e0s '}
+                                        {endTimeLabel}
                                     </span>
                                 )}
                             </div>

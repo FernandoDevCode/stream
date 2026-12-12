@@ -18,7 +18,7 @@ func getPort() string {
 	if port == "" {
 		port = "4321"
 	}
-	return ":" + port
+	return "127.0.0.1:" + port
 }
 
 func isAuthEnabled() bool {
